@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>3D Minecraft PvP</title>
+<style>
+body { margin:0; overflow:hidden; background:#000; }
+canvas { display:block; }
+#hud { position:absolute; top:10px; left:10px; color:white; font-family:sans-serif; font-size:18px; }
+#crosshair { position:absolute; top:50%; left:50%; width:2px; height:2px; background:white; transform:translate(-50%,-50%); }
+#hotbar { position:absolute; bottom:10px; left:50%; transform:translateX(-50%); display:flex; gap:5px; }
+.item { width:50px; height:50px; border:2px solid white; background:#333; display:flex; justify-content:center; align-items:center; font-weight:bold; cursor:pointer; color:white; }
+.item.selected { border-color:yellow; }
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<div id="crosshair"></div>
+<div id="hotbar">
+  <div class="item selected" data-index="0">Schwert</div>
+  <div class="item" data-index="1">Axt</div>
+  <div class="item" data-index="2">Bogen</div>
+  <div class="item" data-index="3">Gold</div>
+  <div class="item" data-index="4">Ender</div>
+  <div class="item" data-index="5">Cobweb</div>
+  <div class="item" data-index="6">Schild</div>
+  <div class="item" data-index="7">Wasser</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/examples/js/controls/PointerLockControls.js"></script>
+
+<script>
+// ==== Szene, Kamera, Renderer ====
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87CEEB);
+const camera = new THREE.PerspectiveCamera(75,window.innerWidth/window.innerHeight,0.1,1000);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth,window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// Licht
+const light = new THREE.DirectionalLight(0xffffff,1);
+light.position.set(10,20,10);
+scene.add(light);
+scene.add(new THREE.AmbientLight(0x404040));
+
+// Arena Bloxd.io Blöcke
+const blockTexture = new THREE.TextureLoader().load('https://i.imgur.com/qN6jP6R.png');
+blockTexture.magFilter = THREE.NearestFilter; 
+blockTexture.minFilter = THREE.NearestFilter;
+const blockMat = new THREE.MeshPhongMaterial({map:blockTexture});
+const arena = new THREE.Group();
+for(let x=0;x<20;x++){
+  for(let z=0;z<20;z++){
+    const block = new THREE.Mesh(new THREE.BoxGeometry(1,1,1),blockMat);
+    block.position.set(x,0,z);
+    arena.add(block);
+  }
+}
+scene.add(arena);
+
+// ==== Spielerklasse mit Rüstung/Items Texturen ====
+class Player {
+  constructor(x,z,color,name){
+    // Körper
+    const playerTex = new THREE.TextureLoader().load('https://i.imgur.com/63O8k0H.png'); // Minecraft Skin Beispiel
+    const playerMat = new THREE.MeshPhongMaterial({map:playerTex});
+    this.box = new THREE.Mesh(new THREE.BoxGeometry(0.8,1.8,0.8),playerMat);
+    this.box.position.set(x,0.9,z);
+    scene.add(this.box);
+
+    // Schwert / Axt / Bogen Mesh
+    const swordTex = new THREE.TextureLoader().load('https://i.imgur.com/JuF6hDp.png'); // Minecraft sword
+    this.sword = new THREE.Mesh(new THREE.BoxGeometry(0.1,0.8,0.1), new THREE.MeshPhongMaterial({map:swordTex,emissive:0x00ff00}));
+    this.box.add(this.sword);
+    this.sword.position.set(0.4,0,0);
+
+    // Schild Mesh
+    const shieldTex = new THREE.TextureLoader().load('https://i.imgur.com/jn7l8nD.png');
+    this.shield = new THREE.Mesh(new THREE.BoxGeometry(0.3,0.5,0.1), new THREE.MeshPhongMaterial({map:shieldTex}));
+    this.box.add(this.shield);
+    this.shield.position.set(-0.4,0,0.1);
+
+    this.hp=100;
+    this.hunger=100;
+    this.speed=0.15;
+    this.name=name;
+    this.shieldActive=false;
+    this.gold=128;
+    this.ender=64*4;
+    this.cobwebs=64*2;
+    this.water=3;
+    this.projectiles=[];
+    this.armorDurability = 100; // Rüstung-Haltbarkeit
+    this.shieldDurability = 100;
+  }
+  move(dx,dz){ this.box.position.x+=dx; this.box.position.z+=dz; }
+  takeDamage(dmg){
+    if(this.shieldActive){ dmg*=0.5; this.shieldDurability-=dmg*0.5; if(this.shieldDurability<=0){ this.shieldActive=false; this.shield.material.color.set(0xffffff);} }
+    this.hp -= dmg; 
+    this.armorDurability -= dmg*0.3;
+    if(this.hp<0)this.hp=0;
+  }
+}
+
+// Spieler erstellen
+const players=[];
+const p1 = new Player(2,2,'blue','Spieler1'); // Ego
+const p2 = new Player(17,17,'red','Spieler2'); // Gegner KI
+players.push(p1,p2);
+
+// PointerLockControls
+const controls = new THREE.PointerLockControls(camera,document.body);
+document.body.addEventListener('click',()=>controls.lock());
+camera.position.set(p1.box.position.x,1.7,p1.box.position.z);
+controls.getObject().position.set(p1.box.position.x,1.7,p1.box.position.z);
+scene.add(controls.getObject());
+
+// Input & Hotkeys
+const keys={};
+document.addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);
+document.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.addEventListener('mousedown',e=>{if(e.button===0)useSelectedItem();});
+
+// Hotbar Auswahl
+let selectedIndex = 0;
+const items = document.querySelectorAll('.item');
+items.forEach(it=>{it.addEventListener('click',()=>selectItem(it.dataset.index));});
+function selectItem(index){
+  items[selectedIndex].classList.remove('selected');
+  selectedIndex=index;
+  items[selectedIndex].classList.add('selected');
+}
+
+// ==== Item Aktionen ====
+function useSelectedItem(){
+  const item = items[selectedIndex].textContent;
+  if(item==='Schwert'||item==='Axt') attackMelee();
+  if(item==='Bogen') shootArrow();
+  if(item==='Gold') healGold();
+  if(item==='Ender') teleportEnder();
+  if(item==='Cobweb') placeCobweb();
+  if(item==='Schild'){p1.shieldActive=true; p1.shield.material.color.set(0x00ff00);}
+  if(item==='Wasser') useWater();
+}
+
+function attackMelee(){
+  players.forEach(pl=>{
+    if(pl!==p1){
+      const dx=p1.box.position.x - pl.box.position.x;
+      const dz=p1.box.position.z - pl.box.position.z;
+      const dist=Math.sqrt(dx*dx+dz*dz);
+      if(dist<2) pl.takeDamage(50);
+    }
+  });
+}
+function shootArrow(){ console.log('Bogen abgeschossen (Feuerpfeil vorbereitet)'); }
+function healGold(){ if(p1.gold>0){p1.hp+=20;if(p1.hp>100)p1.hp=100;p1.gold--;} }
+function teleportEnder(){ if(p1.ender>0){p1.ender--;p1.box.position.x+=Math.random()*2-1;p1.box.position.z+=Math.random()*2-1;} }
+function placeCobweb(){ if(p1.cobwebs>0){p1.cobwebs--;console.log('Cobweb platziert');} }
+function useWater(){ if(p1.water>0){p1.water--;console.log('Wasser benutzt');} }
+
+// HUD
+function updateHUD(){
+  document.getElementById('hud').innerHTML = `${p1.name}: ❤️${p1.hp} 🍗${p1.hunger} | ${p2.name}: ❤️${p2.hp} 🍗${p2.hunger} | Armor: ${Math.round(p1.armorDurability)} Shield: ${Math.round(p1.shieldDurability)}`;
+}
+
+// Game Loop
+function animate(){
+  requestAnimationFrame(animate);
+  update();
+  renderer.render(scene,camera);
+  updateHUD();
+}
+
+function update(){
+  let dx=0,dz=0;
+  if(keys['w']) dz=-p1.speed;
+  if(keys['s']) dz=p1.speed;
+  if(keys['a']) dx=-p1.speed;
+  if(keys['d']) dx=p1.speed;
+
+  controls.getObject().position.x+=dx;
+  controls.getObject().position.z+=dz;
+  p1.box.position.x=controls.getObject().position.x;
+  p1.box.position.z=controls.getObject().position.z;
+  camera.position.set(p1.box.position.x,1.7,p1.box.position.z);
+
+  // Gegner KI einfach zufällig
+  p2.move((Math.random()-0.5)*0.05,(Math.random()-0.5)*0.05);
+}
+
+animate();
